@@ -39,3 +39,72 @@ def env_with_media_role(env: dict[str, str], role: str) -> dict[str, str]:
     result = dict(env)
     result["PULSE_PROP"] = pulse_prop_with_role(env.get("PULSE_PROP"), role)
     return result
+import asyncio
+import re
+
+
+class PulseAudioError(RuntimeError):
+    """PulseAudio (pactl) 操作失败。"""
+
+
+async def _run_pactl(*args: str) -> str:
+    proc = await asyncio.create_subprocess_exec(
+        "pactl",
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await proc.communicate()
+    if proc.returncode != 0:
+        err = stderr.decode("utf-8", errors="replace").strip()
+        raise PulseAudioError(f"pactl {' '.join(args)} 失败 (rc={proc.returncode}): {err}")
+    return stdout.decode("utf-8", errors="replace").strip()
+
+
+def parse_sink_volume_percent(output: str) -> int:
+    """从 ``pactl get-sink-volume`` 输出中解析平均音量百分比。"""
+    matches = re.findall(r"(\d+)%", output)
+    if not matches:
+        raise PulseAudioError(f"无法解析音量输出: {output!r}")
+    values = [int(m) for m in matches]
+    return round(sum(values) / len(values))
+
+
+def parse_sink_mute(output: str) -> bool:
+    """从 ``pactl get-sink-mute`` 输出中解析静音状态。"""
+    lower = output.lower()
+    if "yes" in lower:
+        return True
+    if "no" in lower:
+        return False
+    raise PulseAudioError(f"无法解析静音输出: {output!r}")
+
+
+async def get_sink_volume(sink: str | None = None) -> dict:
+    """读取 PulseAudio sink 当前音量与静音状态。"""
+    target = sink or "@DEFAULT_SINK@"
+    actual_sink = sink or await _run_pactl("get-default-sink")
+    vol_out = await _run_pactl("get-sink-volume", target)
+    mute_out = await _run_pactl("get-sink-mute", target)
+    return {
+        "sink": actual_sink,
+        "volume": parse_sink_volume_percent(vol_out),
+        "muted": parse_sink_mute(mute_out),
+    }
+
+
+async def set_sink_volume(
+    volume: int | None = None,
+    sink: str | None = None,
+    mute: bool | None = None,
+) -> dict:
+    """设置 PulseAudio sink 音量（0-150%）和/或静音状态。"""
+    if volume is None and mute is None:
+        raise ValueError("volume 和 mute 至少需要提供一个")
+    target = sink or "@DEFAULT_SINK@"
+    if volume is not None:
+        clamped = max(0, min(150, int(volume)))
+        await _run_pactl("set-sink-volume", target, f"{clamped}%")
+    if mute is not None:
+        await _run_pactl("set-sink-mute", target, "1" if mute else "0")
+    return await get_sink_volume(sink)

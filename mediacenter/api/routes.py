@@ -48,7 +48,19 @@ class TTSRequest(BaseModel):
 
 class VolumeRequest(BaseModel):
     volume: int
-    channel: str = "background"  # background / stream / tts
+    channel: str = "background"  # background / stream / tts / system
+
+
+class SystemVolumeRequest(BaseModel):
+    volume: Optional[int] = Field(default=None, ge=0, le=150, description="系统设备音量百分比 (0-150)")
+    mute: Optional[bool] = Field(default=None, description="是否静音")
+    sink: Optional[str] = Field(default=None, description="指定 PulseAudio sink，留空使用默认设备")
+
+    @model_validator(mode="after")
+    def validate_at_least_one(self):
+        if self.volume is None and self.mute is None:
+            raise ValueError("volume 和 mute 至少需要提供一个")
+        return self
 
 
 class SearchRequest(BaseModel):
@@ -284,8 +296,18 @@ async def tts_clear_cache():
 async def set_volume(req: VolumeRequest):
     """设置音量"""
     from mediacenter.audio.manager import AudioPriority
+    from mediacenter.audio.pulse import PulseAudioError, set_sink_volume
 
     mc = _get_mc()
+    if req.channel == "system":
+        audio_cfg = getattr(getattr(mc, "config", None), "audio", None)
+        sink_name = getattr(audio_cfg, "pulse_sink", "") or None
+        try:
+            result = await set_sink_volume(volume=req.volume, sink=sink_name)
+        except PulseAudioError as e:
+            raise HTTPException(502, str(e))
+        return {"channel": "system", **result}
+
     channel_map = {
         "background": AudioPriority.BACKGROUND,
         "stream": AudioPriority.STREAM,
@@ -296,6 +318,34 @@ async def set_volume(req: VolumeRequest):
         raise HTTPException(400, f"未知通道: {req.channel}")
     await mc.audio_manager.set_volume(priority, req.volume)
     return {"volume": req.volume, "channel": req.channel}
+
+
+@app.get("/api/system-volume")
+async def get_system_volume(sink: Optional[str] = None):
+    """获取系统音频设备（PulseAudio sink）音量"""
+    from mediacenter.audio.pulse import PulseAudioError, get_sink_volume
+
+    mc = _get_mc()
+    audio_cfg = getattr(getattr(mc, "config", None), "audio", None)
+    sink_name = sink or getattr(audio_cfg, "pulse_sink", "") or None
+    try:
+        return await get_sink_volume(sink=sink_name)
+    except PulseAudioError as e:
+        raise HTTPException(502, str(e))
+
+
+@app.post("/api/system-volume")
+async def set_system_volume(req: SystemVolumeRequest):
+    """设置系统音频设备（PulseAudio sink）音量或静音状态"""
+    from mediacenter.audio.pulse import PulseAudioError, set_sink_volume
+
+    mc = _get_mc()
+    audio_cfg = getattr(getattr(mc, "config", None), "audio", None)
+    sink_name = req.sink or getattr(audio_cfg, "pulse_sink", "") or None
+    try:
+        return await set_sink_volume(volume=req.volume, sink=sink_name, mute=req.mute)
+    except PulseAudioError as e:
+        raise HTTPException(502, str(e))
 
 
 # ========== AirPlay / DLNA 状态 ==========
