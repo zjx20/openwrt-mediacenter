@@ -73,6 +73,10 @@ class PlayModeRequest(BaseModel):
 
 
 class StopTimerRequest(BaseModel):
+    system_volume_on_stop: Optional[int] = Field(
+        default=None, strict=True, ge=0, le=150,
+        description="定时停止后设置的系统音量百分比，省略时保持不变",
+    )
     timestamp: Optional[float] = Field(
         default=None, strict=True, gt=0, allow_inf_nan=False,
         description="停止时间，Unix 时间戳（秒）",
@@ -118,7 +122,10 @@ async def set_stop_timer(req: StopTimerRequest):
     """定时停止背景音乐和设备端 TTS，保留 AirPlay / DLNA 服务及会话。"""
     mc = _get_mc()
     try:
-        return mc.stop_timer.schedule(timestamp=req.timestamp, duration=req.duration)
+        return mc.stop_timer.schedule(
+            timestamp=req.timestamp, duration=req.duration,
+            system_volume_on_stop=req.system_volume_on_stop,
+        )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 

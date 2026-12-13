@@ -29,7 +29,12 @@ class MediaCenter:
         self.airplay: AirPlayReceiver | None = None
         self.dlna: DLNARenderer | None = None
         self.tts: TTSEngine | None = None
-        self.stop_timer = StopTimer(self.stop_playback)
+        self.stop_timer = StopTimer(self.stop_playback, self._set_system_volume)
+
+    async def _set_system_volume(self, volume: int):
+        from .audio.pulse import set_sink_volume
+
+        await set_sink_volume(volume=volume, sink=config.get("audio", "pulse_sink") or None)
 
     async def start(self):
         """启动所有服务"""

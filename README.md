@@ -420,10 +420,10 @@ curl http://localhost:8080/api/status
 `POST /api/stop-timer` 接收 `timestamp` 或 `duration`，必须二选一，均以**秒**为单位，支持小数：
 
 ```bash
-# 30 分钟后停止
+# 30 分钟后停止并将系统音量设为 37%
 curl -X POST http://localhost:8080/api/stop-timer \
   -H "Content-Type: application/json" \
-  -d '{"duration": 1800}'
+  -d '{"duration": 1800, "system_volume_on_stop": 37}'
 
 # 在指定 Unix 时间戳停止（示例取当前时间的一小时后；不是毫秒时间戳）
 curl -X POST http://localhost:8080/api/stop-timer \
@@ -438,10 +438,12 @@ curl -X DELETE http://localhost:8080/api/stop-timer
 设置和查询返回示例（`timestamp` 为实际停止时间，`remaining` 为剩余秒数）：
 
 ```json
-{"active": true, "timestamp": 1793710800.0, "remaining": 1799.9, "stopping": false, "last_error": null}
+{"active": true, "timestamp": 1793710800.0, "remaining": 1799.9, "system_volume_on_stop": 37, "stopping": false, "last_error": null}
 ```
 
-- 到点停止背景音乐及设备端 mpv 通道（含 TTS），清除投屏结束后自动恢复背景音乐的标记。AirPlay / DLNA 服务及投屏会话继续运行，正在投屏的音频不受定时停止控制。浏览器本地播放不在控制范围内。
+- 可选字段 `system_volume_on_stop` 指定定时停止后的系统音量，取值为 0–150 的整数。省略或传 `null` 时保持音量不变。要恢复开播前的音量，客户端应在调音前调用 `GET /api/system-volume`，将返回的 `volume` 作为定时参数传入。
+- 到期时即使有通道停止失败，服务仍会尝试设置目标音量，保留静音开关状态。取消或替换待触发的定时也会丢弃旧的音量目标。
+- 到点停止背景音乐及设备端 mpv 通道（含 TTS），清除投屏结束后自动恢复背景音乐的标记。AirPlay / DLNA 服务及投屏会话继续运行，调整系统音量也会影响同一设备上的投屏声音。浏览器本地播放不在控制范围内。
 - 定时触发后仍可正常发起 AirPlay / DLNA 投屏，无需重新启动接收服务；背景音乐也可通过播放接口重新启动。
 - 同一时间只保留一个待触发定时，新设置覆盖旧设置；取消只影响尚未触发的定时，已开始的停止操作会继续完成。
 - `duration` 必须大于 0，`timestamp` 必须在未来。缺失、同时传入、非有限数字等非法参数返回 422，已过期时间戳返回 400；错误请求保留原定时。
@@ -731,7 +733,8 @@ openwrt-mediacenter/
 ├── requirements.txt          # Python 依赖
 ├── requirements-dev.txt      # 测试依赖
 ├── tests/
-│   └── test_stop_timer.py     # 定时停止行为与 API 测试
+│   ├── test_stop_timer.py     # 定时停止行为与 API 测试
+│   └── test_stop_volume.py    # 定时停止后的系统音量测试
 ├── mediacenter/
 │   ├── __init__.py
 │   ├── __main__.py           # python -m mediacenter 入口
